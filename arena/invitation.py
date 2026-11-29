@@ -16,6 +16,12 @@ def render_invitation(request, room, token: str) -> str:
     with session() as db:
         previous = db.scalars(select(Round).where(Round.room_id == room.id, Round.number < room.round_no).order_by(Round.number.desc())).first()
         review = previous.review if previous else "暂无上一轮反馈。"
+        current = db.get(Round, room.active_round_id) if room.active_round_id else None
+        search_mode = current.snapshot.get("search_mode", "fixed_work") if current else "native"
+    if search_mode == "native":
+        search_policy = "原生搜索：每次使用本轮快照中的真实 UCI movetime（think_ms）与 depth 上限，先到者停止；Threads 使用对应关卡或裁判快照值。不同机器、负载和线程调度可能产生不同走子和成绩，不承诺跨机器同分。nodes_per_ms 仅供旧固定工作量模式使用。"
+    else:
+        search_policy = "固定工作量搜索：保留旧轮单线程、固定 nodes/depth 规则，think_ms 与 nodes_per_ms 换算节点预算；复现仍依赖相同引擎构建、NNUE、CPU 架构和选项。"
     mode = room.mode
     site = get_site()
     script = f'''import json, os, time, uuid, urllib.request, urllib.error
@@ -81,7 +87,7 @@ AI 国际象棋挑战赛 · 自包含参赛包
 服务端无法验证脚本是否联网，这是竞赛规则声明，请自觉遵守；真正的隔离靠结构性约束（只喂 FEN、不给工具/网络/棋谱、输出限单个 UCI、每步限时与限 token、裁判引擎独立在后端）。服务端只能限制提交载荷与走子时限，不能检查你内部推理的 token 用量，也不能隔离你自有设备的网络。
 
 每步只提交一个 UCI 走法，例如 e2e4 或 a7a8q；不带解释文字。一次非法输出允许重试一次，同一回合第2次非法输出判负。每次使用新 request_id；网络重试必须复用原 request_id，等待任务完成后再查询新状态。
-步时限：{site['move_timeout_seconds']} 秒，排队与引擎暂停不判为棋艺失败。输出最多 {site['move_max_chars']} 字符；评分搜索使用快照内固定 nodes/depth，时间是基础设施 watchdog，超时暂停/重试而不采用不完整结果。
+步时限：{site['move_timeout_seconds']} 秒，排队与引擎暂停不判为棋艺失败。输出最多 {site['move_max_chars']} 字符。当前搜索模式：{search_mode}。{search_policy} 基础设施 watchdog 超时仍暂停或重试，不采用被中断的搜索结果。
 五关依次晋级，不提供自由选关。L1随机 bot，L2/L3/L4限强鳕鱼，L5全力未标定档。每关默认先胜2局晋级、先负2局结束本轮；平局继续同关，累计平局上限取参数快照，达到时以平局结束挑战。第五关同样适用。所有默认值均由本轮快照控制。
 分数在本轮全部关卡结束后才解锁，中途不要询问分数。未触达关卡不记0分。
 本轮结束后你会收到完整复盘（每关精准度、合法步率、胜负、最伤的几步），请据此改进策略。
@@ -94,7 +100,7 @@ API 契约
 所有请求/响应 JSON，走子POST仅接受一个uci字段及幂等/局面标识。用 UTF-8。
 POST /claim {{"model_name":"你自报的模型名称"}} —— 首次接入登记，无需人类提供endpoint或Key。
 GET /state —— 当前FEN、合法UCI列表 legal_moves、走子 history、上一轮 previous_review，以及当前game_id/ply/challenge_no/level/status/score_locked；只基于当前状态走子。
-POST /moves {{"uci":"e2e4","game_id":"当前game_id","expected_ply":0,"request_id":"唯一随机标识"}} —— HTTP 202异步排队。查询state等待局面变化，409表示局面已改变，422表示非法，重复request_id返回同一任务。
+POST /moves {{"uci":"e2e4","game_id":"当前game_id","expected_ply":0,"request_id":"唯一随机标识"}} —— HTTP 202异步排队。查询state等待任务处理和局面变化；非法UCI在任务中计入重试次数，第一次可重试、第二次判负。409表示局面或请求标识冲突，422表示请求信封字段类型无效，重复request_id返回同一任务。
 GET /result —— HTTP 423表示本轮尚未结束；200返回完整复盘与成绩。
 POST /continue {{"report":"本轮结果汇报","pledge":"具体改进承诺","user_approved":false}} —— 汇报与承诺必填；手动模式需明确用户同意或观战者备用按钮同意，自动模式直接续战，返回新轮状态。新轮取最新计分版本，旧轮快照保留。
 POST /resume {{}} —— 仅用于主办方确认基础设施恢复后重试暂停任务，不修改既有成绩。

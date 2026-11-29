@@ -155,6 +155,7 @@ def create_room(nickname: str, mode: str, model_name: str = "AI") -> dict:
         room = db.Room(id=_id(), nickname=nickname, mode=mode, model_name=model_name,
                        ai_hash=security.token_hash(ai_token), host_hash=security.token_hash(host_token),
                        watch_hash=security.token_hash(watch_token), ai_cipher=security.encrypt_secret(ai_token),
+                       watch_cipher=security.encrypt_secret(watch_token),
                        round_no=1, status="active", active_round_id=None,
                        created_at=now, updated_at=now, terminated=False)
         session.add(room)
@@ -174,6 +175,7 @@ def _record_dict(record) -> dict:
     result["version"] = "v" + str(record.parameter_id)
     result["completed_at"] = record.latest_at
     result["performance_label"] = "自定义表现刻度（非官方Elo）"
+    result.update(engine.search_metadata(record.snapshot))
     return result
 
 
@@ -219,7 +221,8 @@ def _state(session, room, watch: bool = False) -> dict:
             "awaiting_report": not locked and not room.terminated, "awaiting_move": awaiting,
             "host_approved": bool(round_.host_approved), "mode": room.mode,
             "agent_color": "white" if game and game.agent_color else "black",
-            "sequence": _sequence(session, room.id), "parameter_id": round_.parameter_id}
+            "sequence": _sequence(session, room.id), "parameter_id": round_.parameter_id,
+            **engine.search_metadata(round_.snapshot)}
     if not watch:
         data["legal_moves"] = [move.uci() for move in board.legal_moves] if awaiting else []
     else:
@@ -277,6 +280,40 @@ def _build_record(session, room, round_, games: list, recomputed_from: str | Non
     return record
 
 
+def _review_feedback(games: list[dict], snapshot: dict) -> dict:
+    precision = int(snapshot.get("accuracy", {}).get("precision", 6))
+    grouped: dict[int, list[dict]] = {}
+    worst_moves = []
+    for game in games:
+        level = int(game["level"])
+        grouped.setdefault(level, []).append(game)
+        for move in game.get("moves", []):
+            drop = float(move["win_before"]) - float(move["win_after"])
+            if drop > 0:
+                worst_moves.append({"game_id": game["id"], "level": level,
+                                    "number": game["number"], "ply": move["ply"],
+                                    "uci": move["uci"], "fen_before": move["fen_before"],
+                                    "win_before": move["win_before"], "win_after": move["win_after"],
+                                    "win_drop": round(drop, precision)})
+    levels = []
+    for level, played in sorted(grouped.items()):
+        # Display summaries average played-game metrics; they do not rescore moves.
+        average = {key: round(fmean(float(game.get(key) or 0) for game in played), precision)
+                   for key in ("accuracy", "legal_pct", "result_points", "score")}
+        names = snapshot.get("levels", [])
+        name = names[level - 1].get("name", "L" + str(level)) if 1 <= level <= len(names) else "L" + str(level)
+        levels.append({"level": level, "name": name, "games_count": len(played),
+                       **average, "result": average["result_points"],
+                       "wdl": {"wins": sum(game["winner"] == "ai" for game in played),
+                               "draws": sum(game["winner"] == "draw" for game in played),
+                               "losses": sum(game["winner"] == "opponent" for game in played)},
+                       "aggregation": "played_game_arithmetic_mean"})
+    worst_moves.sort(key=lambda move: (-(float(move["win_before"]) - float(move["win_after"])),
+                                       move["level"], move["number"], move["ply"], move["game_id"]))
+    limit = max(0, int(get_site().get("review_worst_moves", 5)))
+    return {"levels": levels, "worst_moves": worst_moves[:limit]}
+
+
 def _finish_round(session, room, round_, reason: str) -> None:
     round_.status = "terminated" if room.terminated else "completed"
     round_.completed_at = _now()
@@ -284,10 +321,11 @@ def _finish_round(session, room, round_, reason: str) -> None:
     games = [game for game in _round_games(session, round_.id) if game.status in ("completed", "terminated")]
     record = _build_record(session, room, round_, games)
     session.flush()
+    game_reviews = [_game_dict(game, True, list(session.scalars(select(db.Move).where(db.Move.game_id == game.id).order_by(db.Move.ply)))) for game in games]
     round_.review = json.dumps({"label": "本轮完整复盘", "challenge_no": round_.number,
                                "reason": reason, "passed_levels": round_.passed_levels,
-                               "record": _record_dict(record),
-                               "games": [_game_dict(game, True, list(session.scalars(select(db.Move).where(db.Move.game_id == game.id).order_by(db.Move.ply)))) for game in games]}, ensure_ascii=False, separators=(",", ":"))
+                               "record": _record_dict(record), "games": game_reviews,
+                               **_review_feedback(game_reviews, round_.snapshot)}, ensure_ascii=False, separators=(",", ":"))
     _event(session, room.id, "round_end", {"challenge_no": round_.number, "reason": reason, "score_locked": False, "passed_levels": round_.passed_levels})
 
 
@@ -390,12 +428,14 @@ def _run_ai(task_id: str, owner: str) -> None:
         snapshot = copy.deepcopy(round_.snapshot)
         board = _board(game)
         agent_color = game.agent_color
-    try:
-        move = chess.Move.from_uci(str(payload.get("uci", "")))
-        legal = move in board.legal_moves and board.turn == agent_color
-    except ValueError:
-        legal = False
-        move = None
+    legal = False
+    move = None
+    if payload.get("uci_syntax_valid", True):
+        try:
+            move = chess.Move.from_uci(str(payload.get("uci", "")))
+            legal = move in board.legal_moves and board.turn == agent_color
+        except ValueError:
+            pass
     before = after = None
     if legal:
         before = engine.evaluate(board, agent_color, snapshot)
@@ -758,12 +798,22 @@ def recompute_record(record_id: str):
 
 def host_invite(room_id: str, host_token: str, request: Request) -> dict:
     with db.session() as session:
-        room = session.get(db.Room, room_id)
+        room = session.get(db.Room, room_id, with_for_update=True)
         if room is None or not secrets.compare_digest(room.host_hash, security.token_hash(host_token)):
             raise HTTPException(403, "访问受限")
         ai_token = security.decrypt_secret(room.ai_cipher)
+        migrated_watch = not room.watch_cipher
+        if migrated_watch:
+            watch_token = secrets.token_urlsafe(32)
+            room.watch_hash = security.token_hash(watch_token)
+            room.watch_cipher = security.encrypt_secret(watch_token)
+        else:
+            watch_token = security.decrypt_secret(room.watch_cipher)
     base, source = links.effective_base(request)
-    return {"room_id": room_id, **links.room_urls(room_id, ai_token, base), "base_source": source}
+    result = {"room_id": room_id, **links.room_urls(room_id, ai_token, base, watch_token=watch_token), "base_source": source}
+    if migrated_watch:
+        result["notice"] = "此旧房间的只读观战凭据已更新，请使用新观战链接。"
+    return result
 
 
 def _viewer_id(request: Request, room_id: str) -> tuple[str, str]:
@@ -802,7 +852,7 @@ def install_routes(app: FastAPI) -> None:
             raise HTTPException(422, "房间参数无效")
         credentials = create_room(nickname, mode)
         base, source = links.effective_base(request)
-        urls = links.room_urls(credentials["room_id"], credentials["ai_token"], base)
+        urls = links.room_urls(credentials["room_id"], credentials["ai_token"], base, watch_token=credentials["watch_token"])
         response = JSONResponse({"room_id": credentials["room_id"], **urls,
                                  "host_token": credentials["host_token"], "watch_token": credentials["watch_token"],
                                  "base_source": source}, status_code=201)
@@ -871,8 +921,7 @@ def install_routes(app: FastAPI) -> None:
         _room_auth(request, room_id, "ai")
         security.enforce_rate(request, "move")
         uci, game_id, expected_ply, request_id = (body.get(key) for key in ("uci", "game_id", "expected_ply", "request_id"))
-        if (not isinstance(uci, str) or not 1 <= len(uci) <= int(get_site().get("move_max_chars", 5))
-                or len(uci) > 5 or not isinstance(game_id, str) or len(game_id) > 64
+        if (not isinstance(uci, str) or not isinstance(game_id, str) or len(game_id) > 64
                 or not isinstance(expected_ply, int) or isinstance(expected_ply, bool) or expected_ply < 0
                 or not isinstance(request_id, str) or not 1 <= len(request_id) <= 128):
             raise HTTPException(422, "走子参数无效")
@@ -895,9 +944,10 @@ def install_routes(app: FastAPI) -> None:
             other = session.scalar(select(func.count()).select_from(db.Task).where(db.Task.game_id == game.id, db.Task.kind == "ai_move", db.Task.status.in_(["pending", "running", "paused"]))) or 0
             if other:
                 raise HTTPException(409, "本步已有待处理请求")
-            # Bounded malformed UCI is an illegal attempt, not an unrecorded retry.
+            # The HTTP body limit bounds stored output; invalid syntax is a scored attempt.
+            syntax_valid = len(uci) <= int(get_site().get("move_max_chars", 5)) and bool(_UCI.fullmatch(uci))
             _queue(session, room.id, game.id, "ai_move", {"uci": uci, "expected_ply": expected_ply,
-                                                         "request_id": request_id, "uci_syntax_valid": bool(_UCI.fullmatch(uci))}, task_id, True)
+                                                         "request_id": request_id, "uci_syntax_valid": syntax_valid}, task_id, True)
             return {"accepted": True, "task_id": task_id}
 
     @app.get("/api/rooms/{room_id}/result")
@@ -983,6 +1033,22 @@ def install_routes(app: FastAPI) -> None:
         security.enforce_rate(request, "public")
         return host_invite(room_id, request.headers.get("X-Host-Token", ""), request)
 
+    @app.post("/api/rooms/{room_id}/watch-access")
+    def watch_access(room_id: str, request: Request, body: Any = Body(None)):
+        security.enforce_rate(request, "watch_access", "join_rate_limit")
+        token = body.get("token") if isinstance(body, dict) else None
+        valid_shape = isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", token) is not None
+        supplied_hash = security.token_hash(token if valid_shape else "")
+        with db.session() as session:
+            room = session.get(db.Room, room_id) if len(room_id) <= 64 else None
+            expected_hash = room.watch_hash if room is not None else "0" * 64
+            matches = secrets.compare_digest(supplied_hash, expected_hash)
+            if not (matches and valid_shape and room is not None):
+                raise HTTPException(403, "访问受限")
+        response = JSONResponse({"authorized": True}, headers={"Cache-Control": "no-store"})
+        security.set_watch_cookie(response, room_id, token, request)
+        return response
+
     @app.get("/api/rooms/{room_id}/watch")
     def watch(room_id: str, request: Request):
         _room_auth(request, room_id, "watch")
@@ -993,7 +1059,7 @@ def install_routes(app: FastAPI) -> None:
             data = _state(session, session.get(db.Room, room_id), watch=True)
         response = JSONResponse(data)
         response.set_cookie("__Host-arena-viewer", visitor, secure=True, httponly=True,
-                            samesite="strict", path="/", max_age=86400)
+                            samesite="strict", path="/", max_age=max(1, int(get_site().get("watch_cookie_seconds", 86400))))
         return response
 
     @app.get("/api/rooms/{room_id}/events")
@@ -1001,10 +1067,14 @@ def install_routes(app: FastAPI) -> None:
         _room_auth(request, room_id, "watch")
         security.enforce_rate(request, "public")
         watcher_id, visitor = _viewer_id(request, room_id)
-        raw = request.headers.get("last-event-id", "0")
+        raw = request.headers.get("last-event-id")
+        if raw is None:
+            raw = request.query_params.get("after", "0")
         try:
-            last_id = max(0, int(raw))
-        except ValueError:
+            last_id = int(raw)
+            if not 0 <= last_id <= 2 ** 63 - 1:
+                raise ValueError
+        except (TypeError, ValueError):
             raise HTTPException(422, "事件序号无效")
 
         def read_events(after: int):
@@ -1034,5 +1104,5 @@ def install_routes(app: FastAPI) -> None:
                     await asyncio.sleep(max(0.05, float(get_site().get("sse_poll_seconds", 0.5))))
         response = StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
         response.set_cookie("__Host-arena-viewer", visitor, secure=True, httponly=True,
-                            samesite="strict", path="/", max_age=86400)
+                            samesite="strict", path="/", max_age=max(1, int(get_site().get("watch_cookie_seconds", 86400))))
         return response

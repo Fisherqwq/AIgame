@@ -26,6 +26,12 @@ templates = Jinja2Templates(directory=str(ROOT / "templates"))
 @asynccontextmanager
 async def lifespan(app):
     from . import competition, security
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
     init_db()
     site = validate_boot()
     security.initialize_security()
@@ -77,8 +83,8 @@ class PrefixMiddleware:
             if root:
                 scope = dict(scope)
                 scope["root_path"] = root
-                if path == root or path.startswith(root + "/"):
-                    scope["path"] = path[len(root):] or "/"
+                if path != root and not path.startswith(root + "/"):
+                    scope["path"] = root + path
                     scope["raw_path"] = scope["path"].encode("utf-8")
         await self.app(scope, receive, send)
 

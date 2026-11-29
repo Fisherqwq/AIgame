@@ -63,7 +63,7 @@ def default_parameters() -> dict[str, Any]:
         levels.append({"name": f"L{i+1}", "opponent": "random" if i == 0 else "stockfish", "elo": elo,
                        "limit_strength": i in (1, 2, 3), "think_ms": time_ms, "depth": depth,
                        "threads": 1, "random_bot": i == 0, "skill": 20, "nodes_per_ms": 100, "hash_mb": 16})
-    return {"levels": levels, "bo3": {"wins_to_advance": 2, "losses_to_end": 2, "draws_to_end": 3},
+    return {"search_mode": "native", "levels": levels, "bo3": {"wins_to_advance": 2, "losses_to_end": 2, "draws_to_end": 3},
             "max_plies": 240, "weights": {"accuracy": .55, "legal": .25, "result": .20},
             "effective_min": 5, "effective_max": 95, "legal_threshold": 80, "legal_penalty": .5,
             "l5_anchor": 3650, "anchors": [400, 1320, 1900, 2300], "min_effective_l5": 8,
@@ -80,7 +80,7 @@ SITE_DEFAULTS = {
     "db_pool_size": 5, "db_pool_timeout": 30, "db_connect_timeout": 30, "sqlite_busy_timeout_ms": 30000,
     "sse_poll_seconds": .5, "sse_heartbeat_seconds": 15, "watcher_ttl_seconds": 45,
     "move_timeout_seconds": 180, "move_max_chars": 5, "body_max_bytes": 65536,
-    "agent_http_timeout_seconds": 30, "agent_poll_seconds": 1,
+    "agent_http_timeout_seconds": 30, "agent_poll_seconds": 1, "review_worst_moves": 5,
     "public_rate_window": 60, "public_rate_limit": 120, "create_rate_limit": 10,
     "join_rate_limit": 30, "move_rate_limit": 90, "login_rate_limit": 10, "login_rate_window": 60,
     "login_fail_threshold": 5, "login_backoff_base": 2, "login_lock_seconds": 900,
@@ -217,9 +217,13 @@ def save_site(data: dict) -> dict:
 
 
 def validate_parameters(data: dict) -> dict:
-    if not isinstance(data, dict) or set(data) != set(default_parameters()):
+    expected_keys = set(default_parameters())
+    if not isinstance(data, dict) or set(data) not in (expected_keys, expected_keys - {"search_mode"}):
         raise ValueError("A complete scoring snapshot is required")
     data = copy.deepcopy(data)
+    search_mode = data.get("search_mode", "fixed_work")
+    if search_mode not in ("native", "fixed_work"):
+        raise ValueError("Search mode must be native or fixed_work")
     if not isinstance(data["levels"], list) or len(data["levels"]) != 5:
         raise ValueError("Exactly five levels are required")
     def positive(v, name, integer=False):
@@ -242,8 +246,8 @@ def validate_parameters(data: dict) -> dict:
             positive(level[k], k, True)
         if type(level["skill"]) is not int or not 0 <= level["skill"] <= 20:
             raise ValueError("Skill must be 0–20")
-        if level["threads"] != 1:
-            raise ValueError("Rated snapshots require deterministic Threads=1")
+        if search_mode == "fixed_work" and level["threads"] != 1:
+            raise ValueError("Fixed-work snapshots require Threads=1")
     for value in data["bo3"].values():
         positive(value, "bo3", True)
     if set(data["bo3"]) != {"wins_to_advance", "losses_to_end", "draws_to_end"}:
@@ -274,8 +278,8 @@ def validate_parameters(data: dict) -> dict:
         raise ValueError("Incomplete judge configuration")
     for k, v in data["judge"].items():
         positive(v, "judge." + k, True)
-    if data["judge"]["threads"] != 1:
-        raise ValueError("Rated judge snapshots require deterministic Threads=1")
+    if search_mode == "fixed_work" and data["judge"]["threads"] != 1:
+        raise ValueError("Fixed-work judge snapshots require Threads=1")
     if data["default_mode"] not in ("manual", "auto") or type(data["seed"]) is not int:
         raise ValueError("Invalid mode or seed")
     if set(data["engine_identity"]) != {"name", "version", "sha256"} or not all(isinstance(v, str) for v in data["engine_identity"].values()):

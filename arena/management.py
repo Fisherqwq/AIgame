@@ -226,6 +226,13 @@ def _apply_action(request: Request, admin: dict, data: dict) -> dict:
                 _validate_record_references(session, row, changes)
                 for key, value in changes.items():
                     setattr(row, key, value)
+                details = dict(row.details or {})
+                if row.insufficient:
+                    # Keep the explicit ranking mean that excludes ineligible L5 games.
+                    _number(details.get("rank_average_score"), 0, 100)
+                else:
+                    details["rank_average_score"] = row.average_score
+                row.details = details
                 session.flush()
                 after = _serialize(row)
                 result["record"] = after
@@ -241,8 +248,6 @@ def _apply_action(request: Request, admin: dict, data: dict) -> dict:
         else:
             snapshot = data.get("parameters", data.get("snapshot"))
         snapshot = validate_parameters(snapshot)
-        if any(level.get("threads", 1) != 1 for level in snapshot.get("levels", [])) or snapshot.get("judge", {}).get("threads", 1) != 1:
-            raise ValueError("排位参数要求threads=1以保持确定性")
         version = create_parameter_version(snapshot)
         after = _serialize(version)
         result.update(parameters=version.snapshot, version_id=version.id, current=after)

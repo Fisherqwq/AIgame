@@ -1,4 +1,4 @@
-"""Fresh-process Stockfish operations with deterministic search budgets."""
+"""Fresh-process Stockfish operations with native-time or fixed-work budgets."""
 from __future__ import annotations
 
 import asyncio
@@ -8,6 +8,7 @@ import math
 import os
 import random
 import re
+import shutil
 import threading
 import time
 from dataclasses import dataclass
@@ -41,12 +42,32 @@ _identity_cache: dict[tuple, dict] = {}
 _identity_lock = threading.Lock()
 
 
+def search_metadata(snapshot: dict | None = None) -> dict:
+    mode = (snapshot or {}).get("search_mode", "fixed_work")
+    if mode not in ("native", "fixed_work"):
+        raise InfrastructureError("Unknown Stockfish search mode")
+    native = mode == "native"
+    return {
+        "search_mode": mode,
+        "scheduling_dependent": native,
+        "determinism": "runtime_dependent_native_time_and_threads" if native else "single_thread_fixed_depth_and_nodes_fresh_hash",
+        "variability_notice": ("原生时间与多线程搜索：机器性能、负载和线程调度可能影响选招、评估及分数。" if native
+                               else "固定工作量搜索：单线程、固定节点和深度；复现还取决于引擎构建、NNUE、CPU架构及选项一致。"),
+    }
+
+
+def _search_identity(identity: dict, parameters: dict, limit: chess.engine.Limit) -> dict:
+    return {**identity, "threads": int(parameters.get("threads", 1)),
+            "limits": {"time": limit.time, "depth": limit.depth, "nodes": limit.nodes}}
+
+
 def _wall_timeout() -> float:
     return max(0.1, float(get_site().get("engine_timeout_seconds", 120)))
 
 
 def _path() -> Path:
-    path = Path(settings.stockfish_path).expanduser().resolve()
+    raw = os.path.expanduser(settings.stockfish_path)
+    path = Path(shutil.which(raw) or raw).resolve()
     if not path.is_file():
         raise InfrastructureError("Stockfish executable is missing")
     return path
@@ -91,10 +112,8 @@ def _identify(engine: chess.engine.SimpleEngine, path: Path) -> dict:
     identity = {
         "name": "Stockfish", "uci_name": name, "version": version,
         "source_tag": "sf_" + version, "nnue": nnue, "nnue_sha256": network_hashes,
-        "binary_sha256": _binary_hash(path),
-        "determinism": "single_thread_fixed_depth_and_nodes_fresh_hash",
-        "seeded_strength": "ArenaSeed-1" in name,
-        "portability": "Same source release, NNUE, compiler, CPU architecture and options are needed for byte-exact replay; ArenaSeed-1 fixes limited-strength randomness.",
+        "binary_sha256": _binary_hash(path), "seeded_strength": "ArenaSeed-1" in name,
+        "portability": "Engine identity alone does not guarantee cross-machine results; search mode and runtime environment also matter.",
     }
     with _identity_lock:
         _identity_cache.clear()
@@ -135,6 +154,7 @@ def _open(snapshot: dict | None, board: chess.Board | None = None) -> tuple[ches
     started = time.monotonic()
     engine = None
     try:
+        metadata = search_metadata(snapshot)
         path = _path()
         material = str((snapshot or {}).get("seed", 0)) + "|" + (board.fen() if board is not None else "startup")
         seed = int.from_bytes(hashlib.sha256(material.encode("utf-8")).digest()[:8], "big") or 1
@@ -143,7 +163,8 @@ def _open(snapshot: dict | None, board: chess.Board | None = None) -> tuple[ches
         engine = chess.engine.SimpleEngine.popen_uci(str(path), timeout=_wall_timeout(), env=process_env)
         identity = _identify(engine, path)
         _validate_identity(identity, snapshot)
-        return engine, identity, started
+        # Physical identity is cached; per-snapshot search metadata is not.
+        return engine, {**identity, **metadata}, started
     except TimeoutError as exc:
         _close(engine)
         raise EngineTimeout("Stockfish startup wall deadline exceeded") from exc
@@ -163,15 +184,27 @@ def check_engine(snapshot: dict | None = None) -> dict:
         _close(engine)
 
 
-def _prepare(engine: chess.engine.SimpleEngine, parameters: dict, judge: bool, started: float) -> chess.engine.Limit:
-    if int(parameters.get("threads", 1)) != 1:
+def _prepare(engine: chess.engine.SimpleEngine, parameters: dict, judge: bool, started: float,
+             mode: str = "fixed_work") -> chess.engine.Limit:
+    if mode not in ("native", "fixed_work"):
+        raise InfrastructureError("Unknown Stockfish search mode")
+    threads = parameters.get("threads", 1)
+    if type(threads) is not int or threads < 1:
+        raise InfrastructureError("Stockfish Threads must be a positive integer")
+    if mode == "fixed_work" and threads != 1:
         raise InfrastructureError("Ranked deterministic searches require Threads=1")
-    if not judge and (parameters.get("limit_strength", False) or int(parameters.get("skill", 20)) < 20):
+    thread_option = engine.options.get("Threads")
+    if mode == "native" and thread_option is None:
+        raise InfrastructureError("Stockfish does not expose a Threads option")
+    if thread_option is not None and ((thread_option.min is not None and threads < thread_option.min)
+                                      or (thread_option.max is not None and threads > thread_option.max)):
+        raise InfrastructureError("Requested Threads is outside this Stockfish build's range")
+    if mode == "fixed_work" and not judge and (parameters.get("limit_strength", False) or int(parameters.get("skill", 20)) < 20):
         if "ArenaSeed-1" not in str(engine.id.get("name", "")):
             raise InfrastructureError("Limited-strength ranked play requires the ArenaSeed-1 Stockfish build")
     options: dict[str, Any] = {}
-    if "Threads" in engine.options:
-        options["Threads"] = 1
+    if thread_option is not None:
+        options["Threads"] = threads
     if "Hash" in engine.options:
         # Search memory belongs to frozen A; B supplies only a legacy default.
         options["Hash"] = int(parameters.get("hash_mb", get_site().get("engine_hash_mb", 16)))
@@ -203,25 +236,30 @@ def _prepare(engine: chess.engine.SimpleEngine, parameters: dict, judge: bool, s
         raise EngineTimeout("Stockfish wall deadline exceeded during setup")
     engine.timeout = remaining
     depth = max(1, int(parameters.get("depth", 16)))
+    if mode == "native":
+        think_ms = float(parameters.get("think_ms", 500))
+        if not math.isfinite(think_ms) or think_ms <= 0:
+            raise InfrastructureError("Stockfish think_ms must be positive and finite")
+        return chess.engine.Limit(time=think_ms / 1000.0, depth=depth)
     nodes = max(1, int(float(parameters.get("think_ms", 500)) * float(parameters.get("nodes_per_ms", 100))))
     return chess.engine.Limit(depth=depth, nodes=nodes)
 
 
 def _bounded_search(engine: chess.engine.SimpleEngine, coroutine, started: float):
-    # SimpleEngine ignores timeout for nodes/depth-only limits. Bound the
-    # protocol future independently, without introducing UCI movetime.
+    # Bound both modes independently; no partial result is accepted at the wall deadline.
     remaining = _wall_timeout() - (time.monotonic() - started)
     if remaining <= 0:
         coroutine.close()
         raise EngineTimeout("Stockfish wall deadline exceeded before search")
-    future = asyncio.run_coroutine_threadsafe(asyncio.wait_for(coroutine, remaining), engine.protocol.loop)
+    future = asyncio.run_coroutine_threadsafe(coroutine, engine.protocol.loop)
     try:
         return future.result(timeout=remaining)
     except TimeoutError as exc:
-        future.cancel()
+        # Terminate before cancelling analysis: cancellation propagates to
+        # python-chess's result future and races its process-exit callback.
         engine.close()
         with contextlib.suppress(Exception):
-            engine.returncode.result(timeout=1.0)
+            future.result(timeout=1.0)
         raise EngineTimeout("Stockfish wall deadline exceeded; partial search discarded") from exc
 
 
@@ -230,12 +268,14 @@ def evaluate(board: chess.Board, perspective: chess.Color, snapshot: dict) -> Ev
     engine = None
     try:
         engine, identity, started = _open(snapshot, board)
-        limit = _prepare(engine, snapshot.get("judge", {}), True, started)
+        parameters = snapshot.get("judge", {})
+        limit = _prepare(engine, parameters, True, started, snapshot.get("search_mode", "fixed_work"))
+        identity = _search_identity(identity, parameters, limit)
         info = _bounded_search(engine, engine.protocol.analyse(board, limit, info=chess.engine.INFO_SCORE | chess.engine.INFO_BASIC), started)
         score = info.get("score")
         if score is None:
             raise InfrastructureError("Stockfish completed without a score")
-        mate_cp = int(snapshot.get("judge", {}).get("mate_cp", 100000))
+        mate_cp = int(parameters.get("mate_cp", 100000))
         cp = score.pov(perspective).score(mate_score=mate_cp)
         white_cp = score.white().score(mate_score=mate_cp)
         if cp is None or white_cp is None or not math.isfinite(cp) or not math.isfinite(white_cp):
@@ -257,11 +297,12 @@ def opponent_move(board: chess.Board, level: int, number: int, snapshot: dict) -
             raise InfrastructureError("Opponent has no legal move")
         material = "|".join([str(snapshot.get("seed", 0)), str(level), str(number), board.fen(), *(move.uci() for move in board.move_stack)])
         seed = int.from_bytes(hashlib.sha256(material.encode("utf-8")).digest(), "big")
-        return random.Random(seed).choice(legal), {"name": "seeded_random", "seed": str(snapshot.get("seed", 0))}
+        return random.Random(seed).choice(legal), {"name": "seeded_random", "seed": str(snapshot.get("seed", 0)), **search_metadata(snapshot)}
     engine = None
     try:
         engine, identity, started = _open(snapshot, board)
-        limit = _prepare(engine, parameters, False, started)
+        limit = _prepare(engine, parameters, False, started, snapshot.get("search_mode", "fixed_work"))
+        identity = _search_identity(identity, parameters, limit)
         result = _bounded_search(engine, engine.protocol.play(board, limit, info=chess.engine.INFO_BASIC), started)
         move = result.move
         if move is None or move not in board.legal_moves:

@@ -48,6 +48,7 @@ class Room(Base):
     host_hash: Mapped[str] = mapped_column(String(64))
     watch_hash: Mapped[str] = mapped_column(String(64))
     ai_cipher: Mapped[str] = mapped_column(Text)
+    watch_cipher: Mapped[str | None] = mapped_column(Text, nullable=True)
     round_no: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(40), default="waiting")
     active_round_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

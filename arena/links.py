@@ -80,7 +80,10 @@ def effective_base(request) -> tuple[str, str]:
     return result
 
 
-def room_urls(room_id: str, ai_token: str, base: str) -> dict:
+def room_urls(room_id: str, ai_token: str, base: str, watch_token: str | None = None) -> dict:
     base = normalize_base(base)
+    watch_url = base + "/watch?" + urlencode({"room": room_id})
+    if watch_token:
+        watch_url += "#" + urlencode({"watch": watch_token})
     return {"invite_url": base + "/join?" + urlencode({"room": room_id, "token": ai_token}),
-            "watch_url": base + "/watch?" + urlencode({"room": room_id})}
+            "watch_url": watch_url}

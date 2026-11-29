@@ -53,6 +53,48 @@
   Object.keys(operationalCopy).forEach(language => Object.assign(messages[language], operationalCopy[language]));
   Object.assign(messages.zh.labels, { path_prefix_aliases: '路径前缀别名', agent_http_timeout_seconds: 'AI HTTP 超时（秒）', agent_poll_seconds: 'AI 轮询间隔（秒）', argon_time_cost: 'Argon2 时间成本', argon_memory_cost: 'Argon2 内存成本（KiB）', argon_parallelism: 'Argon2 并行度', recovery_code_count: '恢复码数量', totp_valid_window: 'TOTP 有效时间窗口', auth_hash_concurrency: '认证哈希并发数', watch_cookie_seconds: '观战 Cookie 有效期（秒）', loss_scale: 'CP 损失刻度', accuracy_weight: '准确率权重', loss_weight: 'CP 损失权重', absolute_until: '会话绝对到期', id_hash: '会话摘要', locked: '锁定状态', maintenance: '维护状态', valid: '验证通过', count: '条目数', broken_at: '断链位置', expected: '预期摘要', actual: '实际摘要', epoch: '凭据代次', login_locks: '登录锁定记录', audit: '审计状态' });
 
+  const searchModeCopy = {
+    zh: {
+      label: '搜索模式', native: 'native — 原生时间/多线程（新默认）', fixed_work: 'fixed_work — 固定工作量',
+      nativeNotice: 'think_ms 为真实 UCI movetime（毫秒），threads 实际生效；depth 也是搜索上限，时间或深度先触发者结束。结果受机器性能、负载和线程调度影响，跨机器或负载可能不同分。nodes_per_ms 仅用于 fixed_work。',
+      fixedNotice: '使用 think_ms × nodes_per_ms 节点预算与 depth 上限，单线程执行。旧快照缺少 search_mode 时沿用 fixed_work；编辑其他字段时保留缺键。',
+      thinkLabel: '思考时限 think_ms（毫秒）', depthLabel: '搜索深度上限', threadsLabel: '线程数', nodesLabel: '每毫秒节点数（仅 fixed_work）',
+      nativeThink: 'native：真实 movetime 毫秒；与 depth 上限先到先结束。', fixedThink: 'fixed_work：乘以 nodes_per_ms 得到节点预算。',
+      nativeThreads: 'native：正整数线程数实际生效，允许多线程。', fixedThreads: 'fixed_work：采用单线程固定节点预算。'
+    },
+    en: {
+      label: 'Search mode', native: 'native — timed/multithreaded (new default)', fixed_work: 'fixed_work — fixed work',
+      nativeNotice: 'think_ms is the real UCI movetime in milliseconds and threads takes effect. depth is also a limit; the first time or depth limit reached ends the search. Hardware, load and thread scheduling can change results and scores. nodes_per_ms is used only by fixed_work.',
+      fixedNotice: 'Uses a think_ms × nodes_per_ms node budget and a depth limit with one thread. Older snapshots without search_mode retain fixed_work; editing other fields preserves the absent key.',
+      thinkLabel: 'Think limit think_ms (milliseconds)', depthLabel: 'Search depth limit', threadsLabel: 'Threads', nodesLabel: 'Nodes per ms (fixed_work only)',
+      nativeThink: 'native: real movetime in milliseconds; the first time or depth limit ends the search.', fixedThink: 'fixed_work: multiplied by nodes_per_ms to produce the node budget.',
+      nativeThreads: 'native: a positive integer thread count takes effect; multiple threads are supported.', fixedThreads: 'fixed_work: a single thread uses the fixed node budget.'
+    },
+    ja: {
+      label: '探索モード', native: 'native — 時間制限・複数スレッド（新規既定）', fixed_work: 'fixed_work — 固定作業量',
+      nativeNotice: 'think_ms は実際の UCI movetime（ミリ秒）で、threads も有効です。depth も上限であり、時間または深度の先に達した制限で終了します。機器性能、負荷、スレッドの実行順により結果や点数が変わります。nodes_per_ms は fixed_work のみで使用します。',
+      fixedNotice: 'think_ms × nodes_per_ms のノード予算と depth 上限を単一スレッドで使用します。search_mode のない旧スナップショットは fixed_work を継承し、他の項目の編集ではキーを追加しません。',
+      thinkLabel: '思考時間 think_ms（ミリ秒）', depthLabel: '探索深度上限', threadsLabel: 'スレッド数', nodesLabel: '毎ミリ秒ノード（fixed_work のみ）',
+      nativeThink: 'native：実際の movetime ミリ秒。時間または深度の上限に先に達した時点で終了します。', fixedThink: 'fixed_work：nodes_per_ms を掛けてノード予算にします。',
+      nativeThreads: 'native：正の整数のスレッド数が有効で、複数スレッドを使用できます。', fixedThreads: 'fixed_work：単一スレッドで固定ノード予算を使用します。'
+    },
+    ko: {
+      label: '탐색 모드', native: 'native — 시간 제한/다중 스레드(새 기본값)', fixed_work: 'fixed_work — 고정 작업량',
+      nativeNotice: 'think_ms는 실제 UCI movetime(밀리초)이며 threads도 적용됩니다. depth도 상한이며 시간이나 깊이 중 먼저 도달한 제한에서 종료합니다. 하드웨어 성능, 부하, 스레드 스케줄링에 따라 결과와 점수가 달라질 수 있습니다. nodes_per_ms는 fixed_work에서만 사용합니다.',
+      fixedNotice: 'think_ms × nodes_per_ms 노드 예산과 depth 상한을 단일 스레드로 사용합니다. search_mode가 없는 이전 스냅샷은 fixed_work를 유지하며 다른 필드 편집 시 누락된 키를 추가하지 않습니다.',
+      thinkLabel: '생각 시간 think_ms(밀리초)', depthLabel: '탐색 깊이 상한', threadsLabel: '스레드 수', nodesLabel: '밀리초당 노드(fixed_work 전용)',
+      nativeThink: 'native: 실제 movetime 밀리초이며 시간 또는 깊이 상한 중 먼저 도달한 제한에서 종료합니다.', fixedThink: 'fixed_work: nodes_per_ms와 곱하여 노드 예산을 계산합니다.',
+      nativeThreads: 'native: 양의 정수 스레드 수가 적용되며 다중 스레드를 지원합니다.', fixedThreads: 'fixed_work: 단일 스레드로 고정 노드 예산을 사용합니다.'
+    }
+  };
+  Object.keys(searchModeCopy).forEach(language => Object.assign(messages[language].labels, {
+    search_mode: searchModeCopy[language].label,
+    think_ms: searchModeCopy[language].thinkLabel,
+    depth: searchModeCopy[language].depthLabel,
+    threads: searchModeCopy[language].threadsLabel,
+    nodes_per_ms: searchModeCopy[language].nodesLabel
+  }));
+
   let locale = 'zh';
   try { locale = localStorage.getItem(localeKey) || 'zh'; } catch (_) { locale = 'zh'; }
   if (!messages[locale]) locale = 'zh';
@@ -276,16 +318,51 @@
     return clone(array[0]);
   }
 
+  function searchSnapshot(draft, path) {
+    for (let length = path.length - 1; length >= 0; length -= 1) {
+      const candidate = length ? getAtPath(draft, path.slice(0, length)) : draft;
+      if (candidate && Array.isArray(candidate.levels) && candidate.judge) return candidate;
+    }
+    return null;
+  }
+
   function renderEditorTree(container, draft, onChange) {
     container.replaceChildren();
     const root = document.createElement('div');
     root.className = 'editor-tree';
+    if (Array.isArray(draft && draft.levels) && draft.judge && !Object.hasOwn(draft, 'search_mode')) {
+      renderEditorNode(root, 'search_mode', undefined, ['search_mode'], draft, onChange);
+    }
     Object.keys(draft || {}).filter(key => !reservedKeys.has(key) && key !== 'id').forEach(key => renderEditorNode(root, key, draft[key], [key], draft, onChange));
     container.append(root);
   }
 
   function renderEditorNode(parent, key, value, path, draft, onChange) {
     if (!safePath(path)) return;
+    if (key === 'search_mode') {
+      const copy = searchModeCopy[locale];
+      const field = document.createElement('label');
+      field.className = 'editor-field';
+      textNode(field, 'span', copy.label);
+      const select = document.createElement('select');
+      select.className = 'select-input';
+      select.setAttribute('aria-label', copy.label);
+      ['native', 'fixed_work'].forEach(mode => {
+        const option = document.createElement('option');
+        option.value = mode;
+        option.textContent = copy[mode];
+        select.append(option);
+      });
+      select.value = value === 'native' ? 'native' : 'fixed_work';
+      select.addEventListener('change', () => {
+        setAtPath(draft, path, select.value);
+        onChange();
+      });
+      field.append(select);
+      textNode(field, 'span', value === 'native' ? copy.nativeNotice : copy.fixedNotice, 'field-hint');
+      parent.append(field);
+      return;
+    }
     if (Array.isArray(value)) {
       const group = document.createElement('fieldset');
       group.className = 'editor-group';
@@ -320,6 +397,9 @@
       textNode(group, 'legend', label(key));
       const children = document.createElement('div');
       children.className = 'editor-children';
+      if (Array.isArray(value.levels) && value.judge && !Object.hasOwn(value, 'search_mode')) {
+        renderEditorNode(children, 'search_mode', undefined, [...path, 'search_mode'], draft, onChange);
+      }
       Object.keys(value).filter(child => !reservedKeys.has(child)).forEach(child => renderEditorNode(children, child, value[child], [...path, child], draft, onChange));
       group.append(children);
       parent.append(group);
@@ -337,6 +417,7 @@
     } else {
       input.type = typeof value === 'number' || (value === null && new Set(['elo', 'highest_clear_at', 'first_clear_at', 'performance']).has(key)) ? 'number' : 'text';
       if (input.type === 'number') input.step = 'any';
+      if (key === 'threads') { input.step = '1'; input.min = '1'; }
       input.value = value === null || value === undefined ? '' : String(value);
       const commit = () => {
         const next = input.type === 'number' ? (input.value === '' ? null : Number(input.value)) : value === null && input.value === '' ? null : input.value;
@@ -347,6 +428,18 @@
     }
     input.setAttribute('aria-label', label(key));
     field.append(input);
+    const snapshot = searchSnapshot(draft, path);
+    if (snapshot && ['think_ms', 'depth', 'threads', 'nodes_per_ms'].includes(key)) {
+      const copy = searchModeCopy[locale];
+      const native = snapshot.search_mode === 'native';
+      const hints = {
+        think_ms: native ? copy.nativeThink : copy.fixedThink,
+        depth: native ? copy.nativeThink : copy.fixedNotice,
+        threads: native ? copy.nativeThreads : copy.fixedThreads,
+        nodes_per_ms: native ? copy.nativeNotice : copy.fixedNotice
+      };
+      textNode(field, 'span', hints[key], 'field-hint');
+    }
     parent.append(field);
   }
 

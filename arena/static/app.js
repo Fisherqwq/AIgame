@@ -507,6 +507,13 @@
     }
   };
 
+  const searchModeCopy = {
+    zh: { native: 'native · 原生时间 / 多线程', fixed_work: 'fixed_work · 固定工作量', nativeNotice: '原生搜索结果受机器性能、负载与调度影响，不承诺跨机器同分。', fixedNotice: '沿用旧规则：单线程、固定节点预算与深度上限。' },
+    en: { native: 'native · Real time / multithreading', fixed_work: 'fixed_work · Fixed work', nativeNotice: 'Native results depend on hardware, load and scheduling; equal scores across machines are not promised.', fixedNotice: 'Legacy rules: one thread, a fixed node budget and a depth limit.' },
+    ja: { native: 'native · 実時間 / マルチスレッド', fixed_work: 'fixed_work · 固定作業量', nativeNotice: 'native の結果は機器性能、負荷、スケジューリングに依存し、異なる機器での同点は保証しません。', fixedNotice: '旧ルール：単一スレッド、固定ノード予算と深度上限。' },
+    ko: { native: 'native · 실제 시간 / 멀티스레드', fixed_work: 'fixed_work · 고정 작업량', nativeNotice: 'native 결과는 하드웨어, 부하, 스케줄링의 영향을 받으며 기기 간 동일 점수를 보장하지 않습니다.', fixedNotice: '기존 규칙: 단일 스레드, 고정 노드 예산과 깊이 상한.' }
+  };
+
   let locale = 'zh';
   try { locale = localStorage.getItem(localeKey) || 'zh'; } catch (_) { locale = 'zh'; }
   if (!messages[locale]) locale = 'zh';
@@ -616,7 +623,16 @@
       appendCell(row, insufficient ? t('insufficient') : numericText(details.l5_accuracy));
       appendCell(row, insufficient ? t('insufficient') : numericText(details.l5_cp_loss));
       appendCell(row, declarationText());
-      appendCell(row, record.version ?? record.parameter_id);
+      const copy = searchModeCopy[locale];
+      const mode = (record.search_mode ?? (record.snapshot && record.snapshot.search_mode) ?? 'fixed_work') === 'native' ? 'native' : 'fixed_work';
+      const versionCell = document.createElement('td');
+      versionCell.textContent = String(record.version ?? record.parameter_id ?? t('unknown'));
+      const modeHint = document.createElement('p');
+      modeHint.className = 'field-hint';
+      const notice = locale === 'zh' && typeof record.variability_notice === 'string' && record.variability_notice.trim() ? record.variability_notice : mode === 'native' ? copy.nativeNotice : copy.fixedNotice;
+      modeHint.textContent = `${copy[mode]} · ${notice}`;
+      versionCell.append(modeHint);
+      row.append(versionCell);
       appendCell(row, displayDate(record.latest_at));
       appendCell(row, record.id);
       tbody.append(row);
@@ -722,7 +738,6 @@
       roomState.watchUrl = String(data.watch_url || '');
       roomState.mode = selected ? selected.dataset.mode : 'manual';
       if (roomState.hostToken) storageSet(`arena:host:${roomState.id}`, roomState.hostToken);
-      if (data.watch_token) storageSet(`arena:watch:${roomState.id}`, String(data.watch_token));
       const invite = String(data.invite_url || '');
       $('#ai-invite').textContent = invite || t('unknown');
       $('#watch-link').textContent = roomState.watchUrl || t('unknown');

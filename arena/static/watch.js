@@ -35,6 +35,25 @@
     }
   };
 
+  Object.assign(messages.zh, { watchAuthError: '观战认证失败，请重新获取观战链接。' });
+  Object.assign(messages.en, { watchAuthError: 'Spectator authentication failed. Get a new spectator link.' });
+  Object.assign(messages.ja, { watchAuthError: '観戦の認証に失敗しました。観戦リンクを再取得してください。' });
+  Object.assign(messages.ko, { watchAuthError: '관전 인증에 실패했습니다. 관전 링크를 다시 받으세요.' });
+
+  const watchAccessErrors = {
+    zh: '观战认证失败，请重新获取观战链接。',
+    en: 'Spectator authentication failed. Get a new spectator link.',
+    ja: '観戦認証に失敗しました。新しい観戦リンクを取得してください。',
+    ko: '관전 인증에 실패했습니다. 새 관전 링크를 받으세요.'
+  };
+
+  const searchModeCopy = {
+    zh: { native: 'native · 原生时间 / 多线程', fixed_work: 'fixed_work · 固定工作量', nativeNotice: 'think_ms 为真实 movetime，threads 实际生效；与 depth 上限先触发者结束。结果受机器性能、负载与调度影响，不承诺跨机器同分。', fixedNotice: '沿用旧规则：单线程，使用 think_ms × nodes_per_ms 固定节点预算与 depth 上限。' },
+    en: { native: 'native · Real time / multithreading', fixed_work: 'fixed_work · Fixed work', nativeNotice: 'think_ms is real movetime and threads apply. The first time or depth limit ends the search. Hardware, load and scheduling affect results; equal scores across machines are not promised.', fixedNotice: 'Legacy rules: one thread, a fixed think_ms × nodes_per_ms node budget and a depth limit.' },
+    ja: { native: 'native · 実時間 / マルチスレッド', fixed_work: 'fixed_work · 固定作業量', nativeNotice: 'think_ms は実際の movetime で threads が適用されます。時間または depth の先に達した上限で終了します。機器性能、負荷、スケジューリングで結果が変わり、異なる機器での同点は保証しません。', fixedNotice: '旧ルール：単一スレッド、think_ms × nodes_per_ms の固定ノード予算と depth 上限。' },
+    ko: { native: 'native · 실제 시간 / 멀티스레드', fixed_work: 'fixed_work · 고정 작업량', nativeNotice: 'think_ms는 실제 movetime이며 threads가 적용됩니다. 시간 또는 depth 제한 중 먼저 도달하면 종료합니다. 하드웨어, 부하, 스케줄링에 따라 결과가 달라지며 기기 간 동일 점수를 보장하지 않습니다.', fixedNotice: '기존 규칙: 단일 스레드, think_ms × nodes_per_ms 고정 노드 예산과 depth 상한.' }
+  };
+
   let locale = 'zh';
   try { locale = localStorage.getItem(localeKey) || 'zh'; } catch (_) { locale = 'zh'; }
   if (!messages[locale]) locale = 'zh';
@@ -43,25 +62,20 @@
   const apiUrl = path => `${base}${path}`;
   const params = new URLSearchParams(window.location.search);
   const roomId = params.get('room') || params.get('room_id') || decodeURIComponent(window.location.pathname.split('/').filter(Boolean).pop() || '');
-  let watchToken = params.get('watch_token') || params.get('token') || '';
+  const fragment = new URLSearchParams(window.location.hash.slice(1));
+  const hasWatchFragment = fragment.has('watch');
+  let watchAccessToken = fragment.get('watch') || '';
+  fragment.delete('watch');
+  if (hasWatchFragment) {
+    history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  }
   let hostToken = '';
   try {
-    if (!watchToken && window.location.hash) {
-      const fragment = new URLSearchParams(window.location.hash.slice(1));
-      watchToken = fragment.get('watch_token') || fragment.get('token') || '';
-    }
-    if (roomId && watchToken) sessionStorage.setItem(`arena:watch:${roomId}`, watchToken);
     if (roomId) {
-      watchToken = watchToken || sessionStorage.getItem(`arena:watch:${roomId}`) || '';
+      sessionStorage.removeItem(`arena:watch:${roomId}`);
       hostToken = sessionStorage.getItem(`arena:host:${roomId}`) || '';
     }
-  } catch (_) { /* Session storage may be disabled; cookies can still authenticate. */ }
-  if (watchToken || params.has('token') || params.has('watch_token')) {
-    const clean = new URL(window.location.href);
-    clean.search = roomId ? `?room=${encodeURIComponent(roomId)}` : '';
-    clean.hash = '';
-    history.replaceState(null, '', clean.href);
-  }
+  } catch (_) { /* The spectator cookie also works when storage is disabled. */ }
 
   let current = null;
   let selectedPly = 0;
@@ -72,7 +86,7 @@
   let localWorker = null;
   let evalRequestId = 0;
   let evalTimer = 0;
-  let streamController = null;
+  let eventSource = null;
   let stopStream = false;
   let terminal = false;
   const initialFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -86,10 +100,25 @@
   }
 
   function authHeaders() {
-    const headers = { Accept: 'application/json' };
-    if (watchToken) headers['X-Watch-Token'] = watchToken;
-    if (hostToken) headers['X-Host-Token'] = hostToken;
-    return headers;
+    return { Accept: 'application/json' };
+  }
+
+  async function exchangeWatchAccess() {
+    if (!hasWatchFragment) return;
+    try {
+      if (!watchAccessToken) throw new Error('Watch access failed');
+      const response = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(roomId)}/watch-access`), {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: watchAccessToken })
+      });
+      if (!response.ok) throw new Error('Watch access failed');
+    } finally {
+      watchAccessToken = '';
+    }
   }
 
   async function requestJson(path, options = {}) {
@@ -145,6 +174,18 @@
     $('#room-mode').textContent = t(current.mode === 'auto' ? 'auto' : 'manual');
     $('#room-challenge').textContent = `#${number(current.challenge_no, 0)}`;
     $('#room-level').textContent = `${number(current.level, 0)} · ${levelLabel(current.level)}`;
+    const rawMode = current.search_mode ?? (current.snapshot && current.snapshot.search_mode) ?? (current.record && current.record.search_mode) ?? (current.record && current.record.snapshot && current.record.snapshot.search_mode);
+    const searchMode = rawMode === 'native' ? 'native' : 'fixed_work';
+    const copy = searchModeCopy[locale];
+    let modeHint = $('#search-mode-hint');
+    if (!modeHint) {
+      modeHint = document.createElement('p');
+      modeHint.id = 'search-mode-hint';
+      modeHint.className = 'field-hint';
+      $('#event-status').before(modeHint);
+    }
+    const notice = locale === 'zh' && typeof current.variability_notice === 'string' && current.variability_notice.trim() ? current.variability_notice : searchMode === 'native' ? copy.nativeNotice : copy.fixedNotice;
+    modeHint.textContent = `${copy[searchMode]} · ${notice}`;
     renderTrack();
     $('#sequence-number').textContent = `#${number(current.sequence ?? eventSequence, 0)}`;
     if (current.status === 'terminated' || current.terminated) { terminal = true; setConnection('terminated'); }
@@ -429,7 +470,7 @@
     metric(grid, ({ zh: 'L5 有效步数', en: 'L5 effective moves', ja: 'L5 有効手数', ko: 'L5 유효 수' })[locale], record.details && record.details.l5_effective_moves !== undefined ? number(record.details.l5_effective_moves, 0) : t('unknown'));
     metric(grid, ({ zh: '排名平均分', en: 'Ranking average', ja: '順位平均点', ko: '순위 평균 점수' })[locale], number(record.details && record.details.rank_average_score));
     panel.append(grid);
-    const report = current.previous_review;
+    const report = current.review;
     if (report) {
       const details = document.createElement('p');
       details.className = 'field-hint';
@@ -561,43 +602,26 @@
     });
   }
 
-  async function streamEvents() {
-    let retry = 500;
-    while (!stopStream && !terminal) {
-      streamController = new AbortController();
-      const headers = { Accept: 'text/event-stream' };
-      if (watchToken) headers['X-Watch-Token'] = watchToken;
-      if (hostToken) headers['X-Host-Token'] = hostToken;
-      if (lastEventId || eventSequence) headers['Last-Event-ID'] = lastEventId || String(eventSequence);
+  function streamEvents() {
+    if (stopStream || terminal) return;
+    eventSource = new EventSource(apiUrl(`/api/rooms/${encodeURIComponent(roomId)}/events?after=${eventSequence}`), { withCredentials: true });
+    eventSource.addEventListener('open', () => {
+      if (!stopStream && !terminal) setConnection('connected');
+    });
+    const receive = event => {
       try {
-        const response = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(roomId)}/events`), { credentials: 'same-origin', headers, signal: streamController.signal });
-        if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-        setConnection('connected');
-        retry = 500;
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        while (!stopStream) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let split = buffer.match(/\r?\n\r?\n/);
-          while (split) {
-            const frame = buffer.slice(0, split.index);
-            buffer = buffer.slice(split.index + split[0].length);
-            parseSseFrame(frame);
-            split = buffer.match(/\r?\n\r?\n/);
-          }
-        }
-        if (!stopStream && !terminal) throw new Error('SSE ended');
-      } catch (_) {
-        if (stopStream || terminal) break;
-        setConnection('error');
-        await refreshAfterEvent();
-        await delay(retry, streamController.signal);
-        retry = Math.min(retry * 2, 15000);
-      }
-    }
+        handleEvent(event.type, JSON.parse(event.data), event.lastEventId);
+        if (terminal) eventSource.close();
+      } catch (_) { /* Skip malformed events; the persisted stream remains resumable. */ }
+    };
+    ['state', 'move', 'invalid', 'level', 'game_end', 'round_end', 'continuation', 'infrastructure_paused', 'terminated'].forEach(type => {
+      eventSource.addEventListener(type, receive);
+    });
+    eventSource.addEventListener('error', () => {
+      if (stopStream || terminal) { eventSource.close(); return; }
+      setConnection('error');
+      refreshAfterEvent();
+    });
   }
 
   async function hostAction(action) {
@@ -655,7 +679,7 @@
   $('#host-refresh-invite').addEventListener('click', () => hostAction('invite'));
   $('#host-terminate').addEventListener('click', () => hostAction('terminate'));
   $('#host-copy-invite').addEventListener('click', copyHostInvite);
-  window.addEventListener('beforeunload', () => { stopStream = true; if (streamController) streamController.abort(); if (localWorker) localWorker.terminate(); });
+  window.addEventListener('beforeunload', () => { stopStream = true; if (eventSource) eventSource.close(); if (localWorker) localWorker.terminate(); });
 
   applyLocale();
   $('#host-tools').hidden = !hostToken;
@@ -663,11 +687,12 @@
     $('#watch-title').textContent = t('roomError');
     setConnection('error');
   } else {
-    loadState().then(() => { loadGlobalStats(); streamEvents(); }).catch(() => {
+    exchangeWatchAccess().then(() => loadState()).then(() => { loadGlobalStats(); streamEvents(); }).catch(() => {
+      watchAccessToken = '';
       $('#watch-title').textContent = t('roomError');
-      $('#event-status').textContent = t('roomError');
-      setConnection('error');
+      $('#event-status').textContent = t('watchAuthError');
+      $('#connection-state').dataset.state = 'error';
+      $('#connection-state').textContent = t('watchAuthError');
     });
-    loadGlobalStats();
   }
 })();
