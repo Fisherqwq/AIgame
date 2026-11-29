@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>QuadWit Arena — 管理</title>
+  <link rel="stylesheet" href="{{ base_path }}/static/style.css">
+  <script src="{{ base_path }}/static/control.js" nonce="{{ request.state.csp_nonce }}" defer></script>
+</head>
+<body data-page="control" data-control-url="{{ control_url }}">
+  <a class="skip-link" href="#control-main" data-i18n="skip">跳到主要内容</a>
+  <header class="site-header">
+    <div class="shell header-row">
+      <a class="brand" href="{{ base_path }}/">QuadWit Arena</a>
+      <span class="header-tagline" data-i18n="adminConsole">管理控制台</span>
+      <nav class="language-switch" aria-label="Language">
+        <button type="button" data-locale="zh" aria-pressed="true">中文</button>
+        <button type="button" data-locale="en" aria-pressed="false">English</button>
+        <button type="button" data-locale="ja" aria-pressed="false">日本語</button>
+        <button type="button" data-locale="ko" aria-pressed="false">한국어</button>
+      </nav>
+    </div>
+  </header>
+  <main class="shell page-main control-main" id="control-main">
+    <section id="login-view" class="panel login-panel" aria-labelledby="login-title" hidden>
+      <div class="eyebrow"><span class="status-dot" aria-hidden="true"></span><span data-i18n="privateAdmin">私有管理会话</span></div>
+      <h1 id="login-title" data-i18n="loginTitle">重新验证</h1>
+      <p class="lead" data-i18n="loginLead">使用管理凭据建立会话。验证码和恢复码仅用于本次请求，不会保存。</p>
+      <form id="login-form" class="stack-form">
+        <label class="field-label" for="login-identifier" data-i18n="identifier">登录标识</label><input id="login-identifier" class="text-input" name="identifier" autocomplete="username">
+        <label class="field-label" for="login-password" data-i18n="password">密码</label><input id="login-password" class="text-input" name="password" type="password" autocomplete="off" required>
+        <label class="field-label" for="login-otp" data-i18n="otp">一次性验证码</label><input id="login-otp" class="text-input" name="otp" inputmode="numeric" autocomplete="one-time-code">
+        <label class="field-label" for="login-recovery" data-i18n="recoveryCode">恢复码</label><input id="login-recovery" class="text-input" name="recovery_code" autocomplete="off">
+        <button class="primary-button" type="submit" data-i18n="signIn">登录</button>
+      </form>
+      <p id="login-status" class="form-error" role="alert" aria-live="polite"></p>
+    </section>
+
+    <section id="admin-view" class="admin-layout" hidden>
+      <aside class="panel admin-nav" aria-label="管理分区">
+        <div class="admin-nav-head"><div class="section-kicker" data-i18n="workspace">工作区</div><strong data-i18n="adminConsole">管理控制台</strong></div>
+        <nav class="admin-tabs">
+          <button type="button" data-section="records" aria-current="page" data-i18n="records">记录管理</button>
+          <button type="button" data-section="parameters" data-i18n="parameters">A/B 参数</button>
+          <button type="button" data-section="site" data-i18n="siteSettings">站点设置</button>
+          <button type="button" data-section="audit" data-i18n="audit">审计链</button>
+          <button type="button" data-section="operations" data-i18n="operations">运行状态</button>
+        </nav>
+        <button id="logout-button" class="quiet-button nav-logout" type="button" data-i18n="logout">退出登录</button>
+      </aside>
+      <section class="panel admin-content" aria-live="polite">
+        <div class="admin-content-head"><div><div id="section-kicker" class="section-kicker"></div><h1 id="section-title"></h1></div><button id="reload-section" class="quiet-button" type="button" data-i18n="refresh">刷新</button></div>
+        <p id="admin-status" class="admin-status" role="status"></p>
+        <div id="admin-section-content"></div>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+    <form id="confirm-form" method="dialog" class="confirm-form">
+      <div class="section-kicker" data-i18n="reauthRequired">需重新验证</div>
+      <h2 id="confirm-title" data-i18n="confirmChange">确认变更</h2>
+      <p id="confirm-warning" class="confirm-warning"></p>
+      <label class="field-label" for="confirm-password" data-i18n="password">密码</label><input id="confirm-password" class="text-input" type="password" autocomplete="off" required>
+      <label class="field-label" for="confirm-otp" data-i18n="otpOptional">一次性验证码（如启用）</label><input id="confirm-otp" class="text-input" inputmode="numeric" autocomplete="one-time-code">
+      <label class="field-label" for="confirm-recovery" data-i18n="recoveryOptional">恢复码（可选）</label><input id="confirm-recovery" class="text-input" autocomplete="off">
+      <div class="dialog-actions"><button id="confirm-cancel" class="quiet-button" type="button" data-i18n="cancel">取消</button><button id="confirm-submit" class="primary-button" type="submit" data-i18n="confirm">确认</button></div>
+      <p id="confirm-error" class="form-error" role="alert"></p>
+    </form>
+  </dialog>
+</body>
+</html>

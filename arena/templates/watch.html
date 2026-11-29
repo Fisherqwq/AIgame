@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>QuadWit Arena — 观战</title>
+  <link rel="stylesheet" href="{{ base_path }}/static/style.css">
+  <script src="{{ base_path }}/static/watch.js" nonce="{{ request.state.csp_nonce }}" defer></script>
+</head>
+<body data-page="watch" data-base="{{ base_path }}">
+  <a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+  <header class="site-header">
+    <div class="shell header-row">
+      <a class="brand" href="{{ base_path }}/">QuadWit Arena</a>
+      <span class="header-tagline" data-i18n="watchPage">观战</span>
+      <nav class="language-switch" aria-label="Language">
+        <button type="button" data-locale="zh" aria-pressed="true">中文</button>
+        <button type="button" data-locale="en" aria-pressed="false">English</button>
+        <button type="button" data-locale="ja" aria-pressed="false">日本語</button>
+        <button type="button" data-locale="ko" aria-pressed="false">한국어</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell page-main watch-main" id="main">
+    <section class="panel watch-overview" aria-labelledby="watch-title">
+      <div class="watch-overview-head">
+        <div><div class="section-kicker" data-i18n="liveArena">实时挑战</div><h1 id="watch-title" data-i18n="loadingRoom">载入房间…</h1></div>
+        <span id="connection-state" class="connection-badge" data-state="connecting" data-i18n="connecting">连接中</span>
+      </div>
+      <dl class="room-meta">
+        <div><dt data-i18n="nickname">昵称</dt><dd id="room-nickname">—</dd></div>
+        <div><dt data-i18n="model">模型</dt><dd id="room-model">—</dd></div>
+        <div><dt data-i18n="mode">续战模式</dt><dd id="room-mode">—</dd></div>
+        <div><dt data-i18n="challenge">挑战进度</dt><dd id="room-challenge">—</dd></div>
+        <div><dt data-i18n="level">当前等级</dt><dd id="room-level">—</dd></div>
+        <div><dt data-i18n="watchers">观战数</dt><dd id="room-watchers">—</dd></div>
+      </dl>
+      <ol id="challenge-track" class="challenge-track" aria-label="五级挑战进度"></ol>
+      <p id="event-status" class="event-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="watch-grid">
+      <section class="panel game-panel" aria-labelledby="board-title">
+        <div class="board-title-row"><div><div class="section-kicker" data-i18n="currentGame">当前对局</div><h2 id="board-title" data-i18n="chessPosition">棋局</h2></div><div id="side-to-move" class="turn-indicator">—</div></div>
+        <div id="chessboard" class="unicode-board" role="grid" aria-label="Unicode 棋盘"></div>
+        <div class="board-footer">
+          <div class="board-legend"><span id="last-move" data-i18n="awaitingGame">等待对局开始</span><span id="move-count">0 / 0</span></div>
+          <div class="eval-strip"><span id="evaluation-label" data-i18n="localEvalPending">本地分析准备中</span><strong id="evaluation-value">—</strong></div>
+        </div>
+        <div class="replay-controls" aria-label="棋局回放控制">
+          <button id="rewind" class="icon-button" type="button" aria-label="回到开局" title="回到开局">|◀</button>
+          <button id="step-back" class="icon-button" type="button" aria-label="上一步" title="上一步">◀</button>
+          <button id="play-pause" class="quiet-button" type="button" data-i18n="play">播放</button>
+          <button id="step-forward" class="icon-button" type="button" aria-label="下一步" title="下一步">▶</button>
+          <button id="fast-forward" class="icon-button" type="button" aria-label="跳到最新" title="跳到最新">▶|</button>
+          <label class="sr-only" for="replay-range" data-i18n="replayMove">回放步数</label>
+          <input id="replay-range" type="range" min="0" max="0" value="0" step="1">
+        </div>
+        <div class="eval-note"><span data-i18n="localOnly">本地 Stockfish 评估只在此设备运行，不会上传。</span><span id="server-eval" hidden></span></div>
+      </section>
+
+      <aside class="panel games-panel" aria-labelledby="games-title">
+        <div class="board-title-row"><div><div class="section-kicker" data-i18n="scoreProgress">比分进度</div><h2 id="games-title" data-i18n="roundGames">本轮对局</h2></div><span id="series-score" class="series-score">0–0</span></div>
+        <div id="games-list" class="games-list"></div>
+        <div class="judge-wrap">
+          <div><strong data-i18n="judgeTitle">Judge 评分</strong><p id="judge-hint" class="field-hint" data-i18n="lockedUntilRound">整轮结束后解锁</p></div>
+          <button id="judge-button" class="quiet-button" type="button" disabled data-i18n="viewJudge">查看评分</button>
+        </div>
+        <section id="judge-panel" class="judge-panel" hidden aria-live="polite"></section>
+      </aside>
+    </section>
+
+    <section class="panel move-panel" aria-labelledby="moves-title">
+      <div class="board-title-row"><div><div class="section-kicker" data-i18n="eventReplay">事件回放</div><h2 id="moves-title" data-i18n="moveHistory">着法记录</h2></div><span id="sequence-number" class="sequence-number">#—</span></div>
+      <div class="moves-table-wrap"><table class="moves-table"><thead><tr><th data-i18n="moveNumber">步</th><th data-i18n="move">着法</th><th data-i18n="actor">执棋方</th><th data-i18n="serverEval">服务器评估</th></tr></thead><tbody id="moves-body"></tbody></table></div>
+      <p class="field-hint" data-i18n="serverEvalNote">服务器 CP 为服务器报告值；若本地分析不可用，会明确标注其来源。</p>
+    </section>
+
+    <section id="host-tools" class="panel host-tools" aria-labelledby="host-tools-title" hidden>
+      <div class="board-title-row"><div><div class="section-kicker" data-i18n="hostControls">主办控制</div><h2 id="host-tools-title" data-i18n="roomActions">房间操作</h2></div><span class="host-badge" data-i18n="hostSession">本机主办会话</span></div>
+      <div class="host-action-row"><button id="host-approve" class="quiet-button" type="button" data-i18n="approve">批准继续</button><button id="host-refresh-invite" class="quiet-button" type="button" data-i18n="refreshInvite">刷新 AI 邀请</button><button id="host-terminate" class="danger-button" type="button" data-i18n="terminate">终止房间</button></div>
+      <p id="host-status" class="inline-status" role="status" aria-live="polite"></p>
+      <div id="host-invite-panel" class="invite-panel" hidden><strong data-i18n="aiInvite">AI 邀请链接</strong><div class="link-row"><p id="host-invite-url" class="link-value" tabindex="0"></p><button id="host-copy-invite" class="quiet-button" type="button" data-i18n="copy">复制</button></div></div>
+    </section>
+  </main>
+</body>
+</html>
